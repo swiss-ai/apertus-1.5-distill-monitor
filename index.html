@@ -1,0 +1,1282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apertus 1.5 distillation monitor</title>
+<meta name="claude:search" content="Training monitor for the Apertus 1.5 student models distilled from the 8B teacher. It shows each run's progress, loss and distance to the teacher, speed, time spent running and waiting, checkpoints, and benchmark scores compared with the Apertus v1.1 students. A dashboard of line charts, status tiles and tables, in light and dark themes.">
+<meta name="robots" content="noindex, nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+:root {
+  /* layout: one column of sections, 1,180px at most; status first, charts below; hairlines, not boxes */
+  color-scheme: light;
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --ink: #16181d;
+  --ink-2: #5c626d;
+  --line: #e4e6ea;
+  --axis: #c2c6cc;
+  --wash: #eef0f3;
+  --s1: #257de0;   /* 4B student */
+  --s2: #f47230;   /* 1.5B student */
+  --s3: #00b894;   /* v1.1 4B */
+  --good: #006c10;
+  --bad: #c0282a;
+  --warn: #8a5a00;
+  --good-bg: #e3f3e5;
+  --bad-bg: #fbe6e6;
+  --warn-bg: #fdf0d3;
+  --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0c0d10; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --line: #303030; --axis: #474747;
+    --wash: #24262a; --s1: #338ced; --s2: #e76624; --s3: #00a888;
+    --good: #53c556; --bad: #eb6263; --warn: #e5b04a; --good-bg: #16301a; --bad-bg: #3a1a1b; --warn-bg: #3a2d10;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0c0d10; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --line: #303030; --axis: #474747;
+  --wash: #24262a; --s1: #338ced; --s2: #e76624; --s3: #00a888;
+  --good: #53c556; --bad: #eb6263; --warn: #e5b04a; --good-bg: #16301a; --bad-bg: #3a1a1b; --warn-bg: #3a2d10;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font); }
+.tab { display: flex; flex-direction: column; gap: 28px; scroll-margin-top: 64px; }
+.bar-left { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+@media (max-width: 520px) { .pair { grid-template-columns: 1fr; } }
+.page { max-width: 1180px; margin: 0 auto; padding: 20px 20px 64px; display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 17px; font-weight: 600; text-wrap: balance; }
+h3 { font-size: 13px; font-weight: 600; }
+.sub { color: var(--ink-2); font-size: 13.5px; max-width: 78ch; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+a { color: inherit; }
+button, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+
+.top { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between; }
+.brand { display: flex; flex-direction: column; gap: 2px; }
+.eyebrow { font: 500 12px/1.3 var(--mono); color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.06em; }
+.stamp { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; color: var(--ink-2); }
+
+.bar { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 8px 0; border-bottom: 1px solid var(--line);
+  display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; justify-content: space-between; }
+.seg { display: inline-flex; border: 1px solid var(--axis); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button { border: 0; background: transparent; padding: 7px 14px; cursor: pointer; display: flex; gap: 8px; align-items: center; font-weight: 500; }
+.seg button + button { border-left: 1px solid var(--axis); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.seg.small button { padding: 4px 10px; font-size: 13px; font-weight: 400; }
+.jump { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; }
+.jump a { color: var(--ink-2); text-decoration: none; padding: 2px 0; border-bottom: 1px solid transparent; }
+.jump a:hover { color: var(--ink); border-bottom-color: var(--ink); }
+
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 500; white-space: nowrap; background: var(--wash); color: var(--ink); }
+.pill.good { background: var(--good-bg); color: var(--good); }
+.pill.bad { background: var(--bad-bg); color: var(--bad); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.seg button[aria-pressed="true"] .pill { background: transparent; color: inherit; padding: 0; }
+
+section { display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 64px; }
+.head { display: flex; flex-direction: column; gap: 2px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+.progress { display: flex; flex-direction: column; gap: 10px; }
+.progress-top { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline; }
+.hero { font-size: 50px; line-height: 1; font-weight: 600; letter-spacing: -0.02em; }
+.hero-unit { color: var(--ink-2); font-size: 15px; }
+.track { position: relative; height: 10px; border-radius: 5px; background: var(--wash); margin: 18px 0 20px; }
+.track .fill { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: var(--ink); }
+.track .tick { position: absolute; top: -5px; bottom: -5px; width: 2px; background: var(--ink-2); }
+.track .tick span { position: absolute; top: -19px; transform: translateX(-50%); font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+.track .tick.below span { top: auto; bottom: -19px; }
+.track .tick.edge span { transform: translateX(-100%); }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0; border-top: 1px solid var(--line); }
+.tile { padding: 12px 14px 12px 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tile .label { font-size: 12.5px; color: var(--ink-2); }
+.tile .value { font-size: 22px; font-weight: 600; line-height: 1.25; }
+.tile .note { font-size: 12.5px; color: var(--ink-2); }
+
+.scripts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 24px; }
+.scripts ul { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--ink-2); }
+.scripts li { padding: 1px 0; overflow-wrap: anywhere; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.controls label { font-size: 13px; color: var(--ink-2); display: flex; gap: 6px; align-items: center; }
+select { background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 5px 8px; max-width: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.legend button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 10px 3px 8px; font-size: 13px; cursor: pointer; display: inline-flex; gap: 7px; align-items: center; }
+.legend button[aria-pressed="false"] { color: var(--ink-2); text-decoration: line-through; }
+.legend button[aria-pressed="false"] .key { opacity: 0.25; }
+.key { position: relative; width: 16px; height: 0; border-top: 3px solid; border-radius: 2px; flex: none; }
+.key.marked::after { content: ""; position: absolute; left: 5px; top: -4.5px; width: 6px; height: 6px; border-radius: 50%; background: var(--key-c, currentColor); }
+.key.thin { border-top-width: 2px; border-top-style: dotted; opacity: 0.85; }
+.key.ref { border-top: 2px dashed var(--ink-2); }
+.legend .static { font-size: 13px; color: var(--ink-2); display: inline-flex; gap: 7px; align-items: center; padding: 3px 4px; }
+.theme-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; cursor: pointer; color: var(--ink-2); display: inline-flex; gap: 5px; align-items: center; }
+.theme-btn:hover { color: var(--ink); border-color: var(--axis); }
+
+.chart { position: relative; min-width: 0; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { font-family: var(--font); font-size: 11.5px; fill: var(--ink-2); }
+.chart .tick-num { font-family: var(--mono); font-size: 11px; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,0.12); min-width: 150px; max-width: 280px; z-index: 3; }
+.tip .t { font-weight: 600; margin-bottom: 4px; }
+.tip .r { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.tip .r span:first-child { display: inline-flex; gap: 6px; align-items: center; color: var(--ink-2); }
+.empty { color: var(--ink-2); font-size: 13.5px; padding: 18px 0; }
+
+.multiples { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px 20px; }
+.multiples > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.multiples .cap { font-size: 12px; color: var(--ink-2); }
+
+details.table-view { font-size: 13px; }
+details.table-view summary { cursor: pointer; color: var(--ink-2); width: fit-content; }
+.scroll { overflow-x: auto; max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
+.scroll.tall { max-height: none; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); }
+thead th { position: sticky; top: 0; background: var(--surface); font-weight: 600; color: var(--ink-2); font-size: 12px; z-index: 1; vertical-align: bottom; white-space: normal; min-width: 76px; }
+thead th:first-child { z-index: 2; }
+td { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+td:first-child { font-family: var(--font); }
+tr.group td { font-family: var(--font); font-weight: 600; font-size: 12px; color: var(--ink-2); background: var(--wash); text-align: left; }
+tr.total td { font-weight: 600; }
+.delta.up { color: var(--good); }
+.delta.down { color: var(--bad); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cover { display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; color: var(--ink-2); }
+.chip { border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; font-size: 12.5px; display: inline-flex; gap: 8px; align-items: center; background: var(--surface); }
+.chip .m { color: var(--ink-2); font-family: var(--font); font-size: 12px; }
+.chip.star { border-color: var(--ink); }
+
+.notices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.notices li { display: grid; grid-template-columns: 92px 96px 1fr; gap: 6px 14px; padding: 10px 0; border-top: 1px solid var(--line); align-items: start; }
+.notices li:first-child { border-top: 0; }
+.notices .d { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); padding-top: 2px; }
+.notices p { max-width: 78ch; }
+.notices .who { color: var(--ink-2); font-size: 12.5px; }
+@media (max-width: 640px) { .notices li { grid-template-columns: 1fr 1fr; } .notices li p { grid-column: 1 / -1; } .hero { font-size: 40px; } }
+
+.foot { color: var(--ink-2); font-size: 13px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 16px; }
+.foot p { max-width: 92ch; }
+@media (prefers-reduced-motion: no-preference) { .track .fill { transition: width 0.3s; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div class="brand">
+      <span class="eyebrow">Apertus 1.5 distillation</span>
+      <h1>Training monitor</h1>
+    </div>
+    <div class="stamp" id="stamp"></div>
+  </header>
+
+  <div class="bar">
+    <div class="bar-left">
+      <div class="seg" id="tab-switch" role="group" aria-label="View"></div>
+      <div class="seg" id="run-switch" role="group" aria-label="Run"></div>
+    </div>
+    <nav class="jump" id="jump" aria-label="Sections"></nav>
+  </div>
+
+  <div class="tab" id="tab-training">
+  <section id="status" aria-labelledby="status-h">
+    <div class="head"><h2 id="status-h">Status</h2><p class="sub" id="status-sub"></p></div>
+    <div class="card">
+      <div class="progress" id="progress"></div>
+      <div class="tiles" id="tiles"></div>
+    </div>
+    <div class="card" id="scripts-card" hidden>
+      <h3>Unattended scripts that look after this run</h3>
+      <div class="scripts" id="scripts"></div>
+    </div>
+  </section>
+
+  <section id="training" aria-labelledby="training-h">
+    <div class="head"><h2 id="training-h">Training trajectory</h2>
+      <p class="sub">Both student runs on the same plan of 242,800 steps (1,018B tokens). Validation is measured every 1,000 steps on held-out teacher outputs; training losses are means over 250 steps.</p></div>
+    <div class="card">
+      <div class="controls">
+        <label>Measure <select id="metric"></select></label>
+        <label>Along <span class="seg small" id="xaxis" role="group" aria-label="Horizontal axis"></span></label>
+        <label>Scale <span class="seg small" id="scale" role="group" aria-label="Vertical scale"></span></label>
+      </div>
+      <div class="legend" id="training-legend"></div>
+      <div class="chart" id="training-chart"></div>
+      <p class="sub" id="training-note"></p>
+      <details class="table-view" id="training-table"><summary>Data table</summary><div class="scroll"></div></details>
+    </div>
+  </section>
+
+  <section id="sets" aria-labelledby="sets-h">
+    <div class="head"><h2 id="sets-h">Distance to the teacher by validation set</h2>
+      <p class="sub">KL divergence to the teacher on each held-out set, log scale, one vertical scale per panel. Stage P and the Stage 2 replay enter the training mix only in the decay phase, after step 194,896.</p></div>
+    <div class="card">
+      <div class="legend" id="sets-legend"></div>
+      <div class="multiples" id="sets-charts"></div>
+    </div>
+  </section>
+
+  <section id="time" aria-labelledby="time-h">
+    <div class="head"><h2 id="time-h">Speed and time</h2><p class="sub" id="time-sub"></p></div>
+    <div class="card">
+      <h3 id="timeline-h">When the run was training</h3>
+      <div class="chart" id="timeline"></div>
+      <div class="tiles" id="time-tiles"></div>
+    </div>
+    <div class="card">
+      <h3>Tokens per second per GPU</h3>
+      <div class="legend" id="speed-legend"></div>
+      <div class="chart" id="speed-chart"></div>
+      <p class="sub">Median of each 250 steps. The 4B student is the larger model, so it is slower per GPU.</p>
+    </div>
+  </section>
+
+  <section id="checkpoints" aria-labelledby="checkpoints-h">
+    <div class="head"><h2 id="checkpoints-h">Checkpoints</h2><p class="sub" id="checkpoints-sub"></p></div>
+    <div class="card"><div class="chips" id="chips"></div></div>
+  </section>
+
+  <section id="notices" aria-labelledby="notices-h">
+    <div class="head"><h2 id="notices-h">Notices</h2><p class="sub">Changes, incidents and results of both runs, newest first. Written by hand.</p></div>
+    <div class="card"><ul class="notices" id="notice-list"></ul></div>
+  </section>
+
+  </div>
+
+  <div class="tab" id="evaluations" hidden>
+    <section id="ev-top" aria-labelledby="ev-top-h">
+      <div class="head"><h2 id="ev-top-h">Evaluations</h2>
+        <p class="sub">Benchmark scores of kept checkpoints of both students, beside the Apertus v1.1 students and the teacher. A new point appears here by itself when a checkpoint's evaluation finishes.</p></div>
+      <div class="card">
+        <h3>Which checkpoints are evaluated</h3>
+        <div id="ev-coverage" class="cover"></div>
+        <div class="chips" id="ev-chips"></div>
+        <div id="ev-jobs" class="sub"></div>
+      </div>
+    </section>
+
+    <section id="ev-macro" aria-labelledby="ev-macro-h">
+      <div class="head"><h2 id="ev-macro-h">Trajectories by group</h2>
+        <p class="sub" id="ev-macro-sub"></p></div>
+      <div class="card">
+        <div class="controls">
+          <label>Score <span class="seg small" id="ev-score" role="group" aria-label="Score"></span></label>
+          <label>Along <span class="seg small" id="ev-along" role="group" aria-label="Horizontal axis"></span></label>
+        </div>
+        <div class="legend" id="ev-legend"></div>
+        <div class="pair" id="ev-macro-charts"></div>
+        <div class="scroll tall" id="ev-summary"></div>
+        <p class="sub" id="ev-summary-note"></p>
+      </div>
+    </section>
+
+    <section id="ev-tasks" aria-labelledby="ev-tasks-h">
+      <div class="head"><h2 id="ev-tasks-h">Individual benchmarks</h2>
+        <p class="sub">The same lines for each benchmark, one vertical scale per panel. The score and axis choices above apply here too.</p></div>
+      <div class="card">
+        <div class="legend" id="ev-legend-2"></div>
+        <div class="multiples" id="ev-task-charts"></div>
+      </div>
+    </section>
+
+    <section id="ev-tables" aria-labelledby="ev-tables-h">
+      <div class="head"><h2 id="ev-tables-h">Tables</h2>
+        <p class="sub">Raw accuracy in percent.</p></div>
+      <div class="card">
+        <h3 id="compare-h">Latest checkpoints side by side</h3>
+        <div class="scroll tall" id="compare-table"></div>
+        <p class="sub" id="compare-note"></p>
+      </div>
+      <div class="card">
+        <div class="controls" style="justify-content:space-between">
+          <h3>Every evaluated checkpoint</h3>
+          <label>Task columns <span class="seg small" id="ev-cols" role="group" aria-label="Task columns"></span></label>
+        </div>
+        <div class="scroll" id="all-evals-table"></div>
+      </div>
+      <div class="card">
+        <h3>Published baselines from the v1.1 paper</h3>
+        <div class="scroll tall" id="paper-baselines-table"></div>
+        <p class="sub" id="paper-baselines-note"></p>
+      </div>
+      <div class="card">
+        <h3>How the scores are made</h3>
+        <p class="sub" id="ev-method"></p>
+      </div>
+    </section>
+  </div>
+
+  <footer class="foot" id="foot"></footer>
+</div>
+
+<script src="data.js"></script>
+<script>
+(function () {
+'use strict';
+var D = window.MONITOR_DATA;
+var $ = function (s) { return document.querySelector(s); };
+if (!D) { $('.page').textContent = 'data.js is missing beside this page. Run collect.py to write it.'; return; }
+
+var SVG = 'http://www.w3.org/2000/svg';
+function el(tag, attrs) {
+  var node = document.createElement(tag);
+  for (var k in attrs || {}) {
+    if (k === 'text') node.textContent = attrs[k];
+    else if (attrs[k] !== null && attrs[k] !== undefined && attrs[k] !== false) node.setAttribute(k, attrs[k]);
+  }
+  for (var i = 2; i < arguments.length; i++) {
+    var kid = arguments[i];
+    if (kid === null || kid === undefined || kid === false) continue;
+    node.appendChild(typeof kid === 'string' ? document.createTextNode(kid) : kid);
+  }
+  return node;
+}
+function svg(tag, attrs) {
+  var node = document.createElementNS(SVG, tag);
+  for (var k in attrs || {}) if (attrs[k] !== null && attrs[k] !== undefined) node.setAttribute(k, attrs[k]);
+  for (var i = 2; i < arguments.length; i++) node.appendChild(typeof arguments[i] === 'string' ? document.createTextNode(arguments[i]) : arguments[i]);
+  return node;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
+function int(n) { return n === null || n === undefined ? '–' : Math.round(n).toLocaleString('en-US'); }
+function fix(n, d) { return n === null || n === undefined || isNaN(n) ? '–' : n.toFixed(d); }
+function compact(n) {
+  var a = Math.abs(n);
+  if (a >= 1e6) return (n / 1e6).toFixed(a >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M';
+  if (a >= 1e4) return Math.round(n / 1e3) + 'K';
+  if (a >= 1000) return n.toLocaleString('en-US');
+  return String(+n.toPrecision(3));
+}
+function hours(h) {
+  if (h === null || h === undefined) return '–';
+  if (h >= 48) return fix(h / 24, 1) + ' days';
+  return fix(h, h < 10 ? 1 : 0) + ' h';
+}
+function when(ts) {
+  var d = new Date(ts * 1000);
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+var COLOR = { '4b': 'var(--s1)', '1p5b': 'var(--s2)', 'v11_4b': 'var(--s3)' };
+var TPS = D.tokens_per_step;
+var runs = {};
+D.runs.forEach(function (r) { runs[r.id] = r; });
+var evals = {};
+D.evals.forEach(function (m) { evals[m.id] = m; });
+var state = { tab: 'training', run: D.runs[0].id, metric: 'kl', xaxis: 'step', scale: 'log', score: 'raw', along: 'tokens', cols: 'ml', theme: null, hidden: {} };
+try {
+  var saved = localStorage.getItem('monitor-run'); if (saved && runs[saved]) state.run = saved;
+  var savedScore = localStorage.getItem('monitor-score'); if (savedScore === 'raw' || savedScore === 'adjusted') state.score = savedScore;
+  var savedAlong = localStorage.getItem('monitor-along'); if (savedAlong === 'tokens' || savedAlong === 'step' || savedAlong === 'progress') state.along = savedAlong;
+  var savedTheme = localStorage.getItem('monitor-theme');
+  if (savedTheme === 'light' || savedTheme === 'dark') { state.theme = savedTheme; document.documentElement.setAttribute('data-theme', savedTheme); }
+} catch (e) {}
+
+/* ---------- a line chart: one scale, hover crosshair, reference lines ---------- */
+function niceLinear(lo, hi, count) {
+  var span = hi - lo || Math.abs(hi) || 1;
+  var step = Math.pow(10, Math.floor(Math.log10(span / count)));
+  var err = span / count / step;
+  step *= err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1;
+  var ticks = [];
+  for (var v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) ticks.push(+v.toPrecision(12));
+  return ticks;
+}
+function niceLog(lo, hi) {
+  var sets = [[1], [1, 3], [1, 2, 5], [1, 1.5, 2, 3, 5, 7], [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8]];
+  var best = [];
+  for (var s = 0; s < sets.length; s++) {
+    var ticks = [];
+    for (var e = Math.floor(Math.log10(lo)) - 1; e <= Math.ceil(Math.log10(hi)); e++)
+      sets[s].forEach(function (m) { var v = +(m * Math.pow(10, e)).toPrecision(6); if (v >= lo * 0.999 && v <= hi * 1.001) ticks.push(v); });
+    best = ticks;
+    if (ticks.length >= 4) break;
+  }
+  return best;
+}
+function tickText(v, digits) {
+  if (digits !== undefined && digits !== null) return v.toFixed(digits);
+  var a = Math.abs(v);
+  if (a >= 10000) return compact(v);
+  if (a >= 100) return String(Math.round(v));
+  if (a === 0) return '0';
+  if (a < 0.001) return v.toExponential(0).replace('e-', 'e-');
+  return String(+v.toPrecision(3));
+}
+function nearest(xs, x) {
+  var lo = 0, hi = xs.length - 1;
+  if (hi < 0) return -1;
+  while (hi - lo > 1) { var mid = (lo + hi) >> 1; if (xs[mid] < x) lo = mid; else hi = mid; }
+  return Math.abs(xs[lo] - x) <= Math.abs(xs[hi] - x) ? lo : hi;
+}
+
+function lineChart(host, cfg) {
+  host._cfg = cfg;
+  if (!host._observed && window.ResizeObserver) {
+    host._observed = true;
+    var last = 0;
+    new ResizeObserver(function () {
+      var w = host.clientWidth;
+      if (Math.abs(w - last) > 4) { last = w; drawChart(host); }
+    }).observe(host);
+  }
+  drawChart(host);
+}
+
+function drawChart(host) {
+  var cfg = host._cfg;
+  clear(host);
+  var series = cfg.series.map(function (s) {
+    var x = [], y = [];
+    for (var i = 0; i < s.x.length; i++) {
+      var v = s.y[i];
+      if (v === null || v === undefined || isNaN(v) || s.x[i] === null) continue;
+      if (cfg.log && v <= 0) continue;
+      x.push(s.x[i]); y.push(v);
+    }
+    return { id: s.id, label: s.label, color: s.color, x: x, y: y, markers: s.markers, thin: s.thin, dotted: s.dotted };
+  }).filter(function (s) { return s.x.length; });
+  var hlines = (cfg.hlines || []).filter(function (h) { return h.y !== null && h.y !== undefined && (!cfg.log || h.y > 0); });
+  if (!series.length) {
+    host.appendChild(el('p', { class: 'empty', text: cfg.empty || 'Nothing to draw for this choice.' }));
+    return;
+  }
+  var W = Math.max(host.clientWidth || 640, 260), H = cfg.height || 320;
+  var m = { l: cfg.compact ? 44 : 54, r: 14, t: 16, b: cfg.xTitle ? 40 : 26 };
+  var xs = [], ys = [];
+  series.forEach(function (s) { xs.push(s.x[0], s.x[s.x.length - 1]); s.y.forEach(function (v) { ys.push(v); }); });
+  hlines.forEach(function (h) { ys.push(h.y); });
+  var x0 = cfg.xMin !== undefined ? cfg.xMin : Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+  if (cfg.xMax !== undefined) x1 = Math.max(x1, cfg.xMax);
+  if (x1 === x0) x1 = x0 + 1;
+  var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+  var yt;
+  if (cfg.log) {
+    var pad = Math.pow(y1 / y0, 0.06) || 1.05;
+    y0 /= pad; y1 *= pad;
+    if (y1 / y0 < 1.02) { y0 /= 1.02; y1 *= 1.02; }
+    yt = niceLog(y0, y1);
+  } else {
+    var span = (y1 - y0) || Math.abs(y1) * 0.1 || 1;
+    y0 -= span * (hlines.length > 1 ? 0.10 : 0.06); y1 += span * 0.07;
+    if (cfg.zero && y0 > 0) y0 = 0;
+    yt = niceLinear(y0, y1, cfg.compact ? 4 : 5);
+  }
+  var px = function (v) { return m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r); };
+  var py = cfg.log
+    ? function (v) { return H - m.b - (Math.log(v) - Math.log(y0)) / (Math.log(y1) - Math.log(y0)) * (H - m.t - m.b); }
+    : function (v) { return H - m.b - (v - y0) / (y1 - y0) * (H - m.t - m.b); };
+  var xt = niceLinear(x0, x1, W < 520 ? 4 : 7);
+
+  var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': cfg.title || 'Line chart' });
+  yt.forEach(function (v) {
+    root.appendChild(svg('line', { x1: m.l, x2: W - m.r, y1: py(v), y2: py(v), stroke: 'var(--line)', 'stroke-width': 1 }));
+    root.appendChild(svg('text', { x: m.l - 8, y: py(v) + 4, 'text-anchor': 'end', class: 'tick-num' }, tickText(v, cfg.yDigits)));
+  });
+  root.appendChild(svg('line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: 'var(--axis)', 'stroke-width': 1 }));
+  xt.forEach(function (v) {
+    root.appendChild(svg('line', { x1: px(v), x2: px(v), y1: H - m.b, y2: H - m.b + 4, stroke: 'var(--axis)', 'stroke-width': 1 }));
+    root.appendChild(svg('text', { x: px(v), y: H - m.b + 17, 'text-anchor': 'middle', class: 'tick-num' }, (cfg.xFmt || compact)(v)));
+  });
+  if (cfg.xTitle) root.appendChild(svg('text', { x: W - m.r, y: H - 4, 'text-anchor': 'end' }, cfg.xTitle));
+
+  (cfg.vlines || []).forEach(function (v) {
+    if (v.x < x0 || v.x > x1) return;
+    root.appendChild(svg('line', { x1: px(v.x), x2: px(v.x), y1: m.t, y2: H - m.b, stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }));
+    var right = px(v.x) > W - 120;
+    root.appendChild(svg('text', { x: px(v.x) + (right ? -6 : 6), y: m.t + 10, 'text-anchor': right ? 'end' : 'start' }, v.label));
+  });
+  var placed = [];
+  hlines.slice().sort(function (a, b) { return b.y - a.y; }).forEach(function (h) {
+    var y = py(h.y);
+    root.appendChild(svg('line', { x1: m.l, x2: W - m.r, y1: y, y2: y, stroke: 'var(--ink-2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }));
+    var ty = y - 5;
+    placed.forEach(function (p) { if (Math.abs(p - ty) < 13) ty = p + 13 > y + 14 ? p + 13 : y + 14; });
+    placed.push(ty);
+    root.appendChild(svg('text', { x: W - m.r - 2, y: ty, 'text-anchor': 'end' }, cfg.compact ? (h.short || h.label) : h.label + ' ' + fix(h.y, h.digits === undefined ? 2 : h.digits)));
+  });
+
+  series.forEach(function (s) {
+    var d = '';
+    for (var i = 0; i < s.x.length; i++) d += (i ? 'L' : 'M') + px(s.x[i]).toFixed(1) + ' ' + py(s.y[i]).toFixed(1);
+    root.appendChild(svg('path', { d: d, fill: 'none', stroke: s.color, 'stroke-width': s.thin ? 1.75 : 2, 'stroke-dasharray': s.dotted ? '2.5 3' : null, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', opacity: s.thin ? 0.85 : 1 }));
+    if (s.markers) for (var j = 0; j < s.x.length; j++)
+      root.appendChild(svg('circle', { cx: px(s.x[j]), cy: py(s.y[j]), r: 4, fill: s.color, stroke: 'var(--surface)', 'stroke-width': 2 }));
+    else if (!s.thin) {
+      var n = s.x.length - 1;
+      root.appendChild(svg('circle', { cx: px(s.x[n]), cy: py(s.y[n]), r: 4, fill: s.color, stroke: 'var(--surface)', 'stroke-width': 2 }));
+    }
+  });
+
+  var cross = svg('line', { y1: m.t, y2: H - m.b, stroke: 'var(--ink-2)', 'stroke-width': 1, visibility: 'hidden' });
+  var dots = svg('g', {});
+  root.appendChild(cross); root.appendChild(dots);
+  var hit = svg('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent' });
+  root.appendChild(hit);
+  host.appendChild(root);
+  var tip = el('div', { class: 'tip', hidden: '' });
+  host.appendChild(tip);
+
+  function move(ev) {
+    var box = root.getBoundingClientRect();
+    var scale = W / box.width;
+    var mx = (ev.clientX - box.left) * scale;
+    var vx = x0 + (mx - m.l) / (W - m.l - m.r) * (x1 - x0);
+    var found = [], bestDist = Infinity, bestX = null;
+    series.forEach(function (s) {
+      var i = nearest(s.x, vx);
+      if (i < 0) return;
+      var dist = Math.abs(px(s.x[i]) - mx);
+      if (dist > (s.markers ? 40 : 24)) return;
+      found.push({ s: s, i: i });
+      if (dist < bestDist) { bestDist = dist; bestX = s.x[i]; }
+    });
+    clear(dots);
+    if (!found.length) { cross.setAttribute('visibility', 'hidden'); tip.hidden = true; return; }
+    cross.setAttribute('x1', px(bestX)); cross.setAttribute('x2', px(bestX)); cross.setAttribute('visibility', 'visible');
+    clear(tip);
+    tip.appendChild(el('div', { class: 't', text: (cfg.xTip || cfg.xFmt || compact)(bestX) }));
+    found.forEach(function (f) {
+      dots.appendChild(svg('circle', { cx: px(f.s.x[f.i]), cy: py(f.s.y[f.i]), r: 5, fill: f.s.color, stroke: 'var(--surface)', 'stroke-width': 2 }));
+      var key = el('i', { class: 'key', style: 'border-top-color:' + f.s.color });
+      var extra = f.s.x[f.i] !== bestX ? ' at ' + (cfg.xFmt || compact)(f.s.x[f.i]) : '';
+      tip.appendChild(el('div', { class: 'r' }, el('span', {}, key, f.s.label + extra), el('b', { class: 'num', text: fix(f.s.y[f.i], cfg.tipDigits === undefined ? 3 : cfg.tipDigits) })));
+    });
+    hlines.forEach(function (h) {
+      tip.appendChild(el('div', { class: 'r' }, el('span', {}, el('i', { class: 'key ref' }), h.label), el('b', { class: 'num', text: fix(h.y, cfg.tipDigits === undefined ? 3 : cfg.tipDigits) })));
+    });
+    tip.hidden = false;
+    var left = (px(bestX) / scale) + 14;
+    if (left + tip.offsetWidth > host.clientWidth) left = (px(bestX) / scale) - tip.offsetWidth - 14;
+    tip.style.left = Math.max(0, left) + 'px';
+    tip.style.top = Math.max(0, Math.min((ev.clientY - box.top) - 20, box.height - tip.offsetHeight)) + 'px';
+  }
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', function () { cross.setAttribute('visibility', 'hidden'); tip.hidden = true; clear(dots); });
+}
+
+function keyIcon(it) {
+  var cls = 'key' + (it.markers ? ' marked' : '') + (it.thin ? ' thin' : '');
+  return el('i', { class: cls, style: 'border-top-color:' + it.color + ';--key-c:' + it.color });
+}
+
+function legend(host, items, refs, redraw) {
+  clear(host);
+  items.forEach(function (it) {
+    var b = el('button', { type: 'button', 'aria-pressed': state.hidden[it.id] ? 'false' : 'true', title: 'Show or hide this line' },
+      keyIcon(it), it.label);
+    b.addEventListener('click', function () { state.hidden[it.id] = !state.hidden[it.id]; redraw(); });
+    host.appendChild(b);
+  });
+  (refs || []).forEach(function (r) {
+    if (typeof r === 'string') {
+      host.appendChild(el('span', { class: 'static' }, el('i', { class: 'key ref' }), r));
+    } else {
+      var rb = el('button', { type: 'button', 'aria-pressed': state.hidden[r.id] ? 'false' : 'true', title: 'Show or hide this reference line' },
+        el('i', { class: 'key ref' }), r.label);
+      rb.addEventListener('click', function () { state.hidden[r.id] = !state.hidden[r.id]; redraw(); });
+      host.appendChild(rb);
+    }
+  });
+}
+
+function segmented(host, options, get, set) {
+  clear(host);
+  options.forEach(function (o) {
+    var b = el('button', { type: 'button', 'aria-pressed': get() === o.key ? 'true' : 'false' }, o.label);
+    b.addEventListener('click', function () { set(o.key); });
+    host.appendChild(b);
+  });
+}
+
+function tableOf(host, header, rows) {
+  clear(host);
+  var thead = el('thead', {}, el('tr', {}));
+  header.forEach(function (h) { thead.firstChild.appendChild(el('th', { scope: 'col', text: h })); });
+  var tbody = el('tbody', {});
+  rows.forEach(function (r) {
+    var tr = el('tr', { class: r.cls || null });
+    (r.cells || r).forEach(function (c, i) {
+      var td = el(i === 0 && !r.group ? 'td' : 'td', { colspan: r.group ? header.length : null });
+      if (c && c.nodeType) td.appendChild(c); else td.textContent = c === null || c === undefined ? '–' : c;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  host.appendChild(el('table', {}, thead, tbody));
+}
+
+/* ---------- status ---------- */
+var STATE = {
+  running: { text: 'Training now', cls: 'good', icon: '▶' },
+  waiting: { text: 'Waiting in the queue', cls: 'warn', icon: '◷' },
+  finished: { text: 'Finished', cls: 'good', icon: '✓' },
+  stopped: { text: 'No job in the queue', cls: 'bad', icon: '■' },
+  unknown: { text: 'Job state not read', cls: '', icon: '?' }
+};
+function pill(key) { var s = STATE[key] || STATE.unknown; return el('span', { class: 'pill ' + s.cls }, el('span', { 'aria-hidden': 'true', text: s.icon }), s.text); }
+
+function shareOfLast(run, hoursBack) {
+  var end = D.generated_ts, start = end - hoursBack * 3600, sum = 0;
+  run.pieces.forEach(function (p) { sum += Math.max(0, Math.min(p.t1, end) - Math.max(p.t0, start)); });
+  return sum / (hoursBack * 3600);
+}
+
+function drawStatus() {
+  var run = runs[state.run], s = run.summary, v = s.last_validation || {};
+  $('#status-sub').textContent = run.label + ': ' + run.shape + '. Run ' + run.run + ', peak learning rate ' + run.peak_lr.toExponential(0).replace('e-', 'e-') + ', ' + int(TPS) + ' tokens per step.';
+  var done = s.step / s.total;
+  var prog = clear($('#progress'));
+  var line = el('div', { class: 'progress-top' },
+    el('span', {}, el('span', { class: 'hero', text: fix(done * 100, 1) + '%' })),
+    el('span', { class: 'hero-unit' }, 'step ', el('b', { class: 'num', text: int(s.step) }), ' of ' + int(s.total)),
+    pill(s.state));
+  if (s.job) line.appendChild(el('span', { class: 'sub', text: 'Job ' + s.job.job + ', ' + s.job.nodes + ' nodes on ' + s.job.partition + (s.state === 'waiting' ? ', in the queue since ' + s.job.submitted : '') }));
+  prog.appendChild(line);
+  var track = el('div', { class: 'track', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': s.total, 'aria-valuenow': s.step, 'aria-label': 'Steps done' },
+    el('div', { class: 'fill', style: 'width:' + (done * 100).toFixed(2) + '%' }));
+  track.appendChild(el('div', { class: 'tick', style: 'left:' + (s.pre_decay / s.total * 100).toFixed(2) + '%' }, el('span', { text: 'pre-decay checkpoint ' + int(s.pre_decay) })));
+  if (s.pause && s.pause !== s.pre_decay && s.pause < s.total && s.state !== 'finished')
+    track.appendChild(el('div', { class: 'tick below', style: 'left:' + (s.pause / s.total * 100).toFixed(2) + '%' }, el('span', { text: 'pause at ' + int(s.pause) })));
+  track.appendChild(el('div', { class: 'tick below edge', style: 'left:100%' }, el('span', { text: 'end ' + int(s.total) })));
+  prog.appendChild(track);
+
+  var tiles = clear($('#tiles'));
+  function tile(label, value, note) {
+    tiles.appendChild(el('div', { class: 'tile' }, el('span', { class: 'label', text: label }), el('span', { class: 'value', text: value }), note ? el('span', { class: 'note', text: note }) : null));
+  }
+  tile('Tokens seen', fix(s.tokens_b, 0) + 'B', 'of ' + int(s.total_tokens_b) + 'B planned');
+  if (v.kl !== undefined) tile('KL to the teacher', fix(v.kl, 3), 'validation at step ' + int(v.step));
+  if (v.lm !== undefined) tile('Loss above the teacher', '+' + fix(v.lm - v.teacher_lm, 3), 'student ' + fix(v.lm, 3) + ', teacher ' + fix(v.teacher_lm, 3));
+  if (v.top1 !== undefined) tile('Top-1 accuracy', fix(v.top1 * 100, 1) + '%', 'next token, validation');
+  tile('Speed', fix(s.tps_per_gpu / 1000, 1) + 'K tok/s per GPU', fix(s.ms_per_step / 1000, 2) + ' s per step on ' + s.gpus + ' GPUs');
+  if (s.state !== 'finished') {
+    tile('Training time left', hours(s.hours_left), hours(s.hours_to_pre_decay) + ' to the pre-decay checkpoint');
+    var recent = shareOfLast(run, 48);
+    var est = [];
+    if (s.duty) est.push(hours(s.hours_left / s.duty) + ' at the run\u2019s average share (' + Math.round(s.duty * 100) + '%)');
+    if (recent > 0.01) est.push(hours(s.hours_left / recent) + ' at the last 48 h\u2019s share (' + Math.round(recent * 100) + '%)');
+    tile('Calendar time left, estimate', est.length ? est[0].split(' at ')[0] : '–', est.join('; '));
+  } else {
+    tile('Finished', when(s.last_time), 'started ' + when(s.first_time));
+  }
+  tile('Skipped and NaN steps', s.skipped + ' and ' + s.nan, 'over the whole run');
+  var lastVerified = s.verified.length ? s.verified[s.verified.length - 1] : null;
+  tile('Last saved step', int(s.saved_step), lastVerified ? 'backup verified to step ' + int(lastVerified) : 'no verified backup found');
+
+  var card = $('#scripts-card'), box = clear($('#scripts'));
+  card.hidden = !run.scripts.length;
+  run.scripts.forEach(function (sc) {
+    var ul = el('ul', {});
+    sc.lines.forEach(function (l) { ul.appendChild(el('li', { text: l })); });
+    box.appendChild(el('div', {}, el('h3', { text: sc.title }), el('span', { class: 'sub', text: 'status written ' + (sc.time || 'at an unknown time') }), ul));
+  });
+}
+
+/* ---------- training trajectory ---------- */
+var METRICS = [
+  { key: 'kl', label: 'KL to the teacher (validation)', src: 'validation', get: function (d, i) { return d.kl[i]; }, log: true },
+  { key: 'gap', label: 'LM loss above the teacher (validation)', src: 'validation', get: function (d, i) { return d.lm[i] === null || d.teacher_lm[i] === null ? null : d.lm[i] - d.teacher_lm[i]; }, log: true, v11: true },
+  { key: 'lm', label: 'LM loss (validation)', src: 'validation', get: function (d, i) { return d.lm[i]; }, log: true, teacher: true },
+  { key: 'top1', label: 'Top-1 accuracy, % (validation)', src: 'validation', get: function (d, i) { return d.top1[i] === null ? null : d.top1[i] * 100; }, log: false, digits: 2 },
+  { key: 'kd_train', label: 'Distillation loss (training)', src: 'train', get: function (d, i) { return d.kd[i]; }, log: true },
+  { key: 'lm_train', label: 'LM loss (training)', src: 'train', get: function (d, i) { return d.lm[i]; }, log: true },
+  { key: 'grad', label: 'Gradient norm, median (training)', src: 'train', get: function (d, i) { return d.grad[i]; }, log: true },
+  { key: 'lr', label: 'Learning rate', src: 'train', get: function (d, i) { return d.lr[i]; }, log: false, digits: 6 }
+];
+var RUN_ORDER = ['1p5b', '4b'];
+function xOf(step) { return state.xaxis === 'step' ? step : step * TPS / 1e9; }
+function xFmt(v) { return state.xaxis === 'step' ? compact(v) : compact(v) + 'B'; }
+function xTip(v) { return state.xaxis === 'step' ? 'Step ' + int(v) : fix(v, 1) + 'B tokens (step ' + int(v * 1e9 / TPS) + ')'; }
+
+function drawTraining() {
+  var metric = METRICS.filter(function (m) { return m.key === state.metric; })[0];
+  var all = [], hl = [];
+  RUN_ORDER.forEach(function (id) {
+    var d = runs[id][metric.src];
+    all.push({ id: id, label: runs[id].label, color: COLOR[id], x: d.step.map(xOf), y: d.step.map(function (_, i) { return metric.get(d, i); }) });
+  });
+  var note = '';
+  if (metric.v11) {
+    var f = D.reference.fig1;
+    all.push({ id: 'v11_4b', label: 'v1.1 4B (paper)', color: COLOR.v11_4b, markers: true,
+      x: f.v11_4b.tokens_b.map(function (t) { return state.xaxis === 'step' ? t * 1e9 / TPS : t; }),
+      y: f.v11_4b.loss.map(function (l) { return +(l - f.teacher).toFixed(3); }) });
+    f.finals.forEach(function (r, idx) { if (r.group === '1p5b') hl.push({ id: 'tr_fig1_' + idx, y: r.gap, label: r.label, digits: 3 }); });
+    note = 'The v1.1 line is a rough comparison: it is that run\u2019s training loss above its own teacher, read from the paper\u2019s Figure 1, on other data and with another teacher. Ours is measured on held-out data. The v1.1 4B started from random weights, ours from the pruned teacher.';
+  }
+  if (metric.teacher) {
+    var t = runs[state.run].validation.teacher_lm;
+    if (t.length) hl.push({ id: 'tr_val_teacher', y: t[t.length - 1], label: 'teacher on the same validation data', digits: 3 });
+  }
+  if (metric.key === 'lm_train' || metric.key === 'kd_train') note = 'Training losses jump at step 194,896 because the data mix changes there (Stage P and replay), not because the model got better or worse.';
+  var shown = all.filter(function (s) { return !state.hidden[s.id]; });
+  var shownHl = hl.filter(function (h) { return !state.hidden[h.id]; });
+  legend($('#training-legend'), all, hl.map(function (h) { return { id: h.id, label: h.label }; }).concat(['decay starts']), drawTraining);
+  lineChart($('#training-chart'), {
+    title: metric.label, series: shown, hlines: shownHl, log: state.scale === 'log' && metric.key !== 'lr' && metric.key !== 'top1',
+    xFmt: xFmt, xTip: xTip, xTitle: state.xaxis === 'step' ? 'training step' : 'training tokens',
+    yDigits: null, tipDigits: metric.digits === undefined ? 4 : metric.digits, xMin: 0,
+    vlines: [{ x: xOf(runs[state.run].summary.pre_decay), label: 'decay starts' }], height: 360
+  });
+  $('#training-note').textContent = note;
+  var details = $('#training-table');
+  details._build = function () {
+    var steps = {};
+    shown.forEach(function (s) { s.x.forEach(function (x) { steps[x] = true; }); });
+    var keys = Object.keys(steps).map(Number).sort(function (a, b) { return a - b; });
+    var every = Math.ceil(keys.length / 300);
+    var rows = [];
+    keys.forEach(function (x, n) {
+      if (n % every && n !== keys.length - 1) return;
+      rows.push([xTip(x)].concat(shown.map(function (s) { var i = s.x.indexOf(x); return i < 0 || s.y[i] === null ? null : fix(s.y[i], metric.digits === undefined ? 4 : metric.digits); })));
+    });
+    tableOf(details.querySelector('.scroll'), [state.xaxis === 'step' ? 'Step' : 'Tokens'].concat(shown.map(function (s) { return s.label; })), rows);
+  };
+  if (details.open) details._build();
+}
+
+/* ---------- validation sets ---------- */
+var SETS = [
+  ['broad', 'Broad mix', 'text, 72% of the constant phase'], ['rest', 'Stage 3 rest', 'the teacher\u2019s last stage'],
+  ['code', 'Code', 'add-on set'], ['grounding', 'Grounding', 'image add-on set'],
+  ['stagep', 'Stage P', 'trained on only in the decay phase'], ['replay', 'Stage 2 replay', 'vision, only in the decay phase']
+];
+function drawSets() {
+  var items = RUN_ORDER.map(function (id) { return { id: id, label: runs[id].label, color: COLOR[id] }; });
+  legend($('#sets-legend'), items, ['decay starts'], drawSets);
+  var host = $('#sets-charts');
+  if (!host.children.length) SETS.forEach(function (s) {
+    host.appendChild(el('div', {}, el('h3', { text: s[1] }), el('span', { class: 'cap', text: s[2] }), el('div', { class: 'chart', id: 'set-' + s[0] })));
+  });
+  SETS.forEach(function (s) {
+    var series = RUN_ORDER.filter(function (id) { return !state.hidden[id]; }).map(function (id) {
+      var d = runs[id].validation;
+      return { id: id, label: runs[id].label, color: COLOR[id], x: d.step, y: d['kl_' + s[0]] };
+    });
+    lineChart($('#set-' + s[0]), { title: 'KL to the teacher, ' + s[1], series: series, log: true, compact: true, height: 190, xMin: 0,
+      xTip: function (v) { return 'Step ' + int(v); }, tipDigits: 4, vlines: [{ x: runs[state.run].summary.pre_decay, label: '' }] });
+  });
+}
+
+/* ---------- speed and time ---------- */
+function drawTimeline() {
+  var run = runs[state.run], s = run.summary;
+  var end = s.state === 'finished' ? s.last_time : D.generated_ts;
+  var host = $('#timeline');
+  if (!host._observed && window.ResizeObserver) {
+    host._observed = true;
+    var lastW = 0;
+    new ResizeObserver(function () {
+      var w = host.clientWidth;
+      if (w > 0 && Math.abs(w - lastW) > 4) { lastW = w; drawTimeline(); }
+    }).observe(host);
+  }
+  clear(host);
+  var W = Math.max(host.clientWidth || 640, 260), H = 78, l = 8, r = 8;
+  var px = function (t) { return l + (t - s.first_time) / (end - s.first_time) * (W - l - r); };
+  var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Stretches of training over calendar time' });
+  root.appendChild(svg('rect', { x: l, y: 14, width: W - l - r, height: 24, rx: 4, fill: 'var(--wash)' }));
+  var tip = el('div', { class: 'tip', hidden: '' });
+  run.pieces.forEach(function (p) {
+    var w = Math.max(px(p.t1) - px(p.t0), 2);
+    var rect = svg('rect', { x: px(p.t0), y: 14, width: w, height: 24, rx: 2, fill: COLOR[run.id], stroke: 'var(--surface)', 'stroke-width': 1 });
+    rect.addEventListener('pointermove', function (ev) {
+      clear(tip);
+      tip.appendChild(el('div', { class: 't', text: 'Job ' + p.job }));
+      tip.appendChild(el('div', { text: when(p.t0) + ' to ' + when(p.t1) }));
+      tip.appendChild(el('div', { text: hours((p.t1 - p.t0) / 3600) + ' on ' + p.gpus + ' GPUs' }));
+      tip.appendChild(el('div', { text: 'steps ' + int(p.s0) + ' to ' + int(p.s1) }));
+      tip.hidden = false;
+      var box = host.getBoundingClientRect(), x = ev.clientX - box.left + 12;
+      if (x + tip.offsetWidth > host.clientWidth) x = ev.clientX - box.left - tip.offsetWidth - 12;
+      tip.style.left = Math.max(0, x) + 'px'; tip.style.top = '44px';
+    });
+    rect.addEventListener('pointerleave', function () { tip.hidden = true; });
+    root.appendChild(rect);
+  });
+  var day = 86400, first = new Date(s.first_time * 1000); first.setHours(0, 0, 0, 0);
+  var days = Math.ceil((end - s.first_time) / day), stride = Math.max(1, Math.ceil(days / (W / 70)));
+  for (var t = first.getTime() / 1000 + day, n = 0; t < end; t += day, n++) {
+    root.appendChild(svg('line', { x1: px(t), x2: px(t), y1: 38, y2: 44, stroke: 'var(--axis)' }));
+    if (n % stride === 0) root.appendChild(svg('text', { x: px(t), y: 58, 'text-anchor': 'middle', class: 'tick-num' }, new Date(t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })));
+  }
+  root.appendChild(svg('text', { x: l, y: 74 }, 'Filled: training. Empty: waiting in the queue or paused.'));
+  host.appendChild(root); host.appendChild(tip);
+}
+
+function drawTime() {
+  var run = runs[state.run], s = run.summary;
+  $('#time-sub').textContent = run.label + ': ' + s.pieces + ' stretches of training in ' + s.jobs + ' jobs. A stretch ends when the job is pre-empted, reaches its time limit or reaches a planned pause.';
+  drawTimeline();
+
+  var tiles = clear($('#time-tiles'));
+  function tile(label, value, note) {
+    tiles.appendChild(el('div', { class: 'tile' }, el('span', { class: 'label', text: label }), el('span', { class: 'value', text: value }), note ? el('span', { class: 'note', text: note }) : null));
+  }
+  tile('Time training', hours(s.running_hours), 'between the first and last logged step of each stretch');
+  tile('Share of calendar time', s.duty === null ? '–' : Math.round(s.duty * 100) + '%', 'since the first step on ' + when(s.first_time));
+  if (s.state !== 'finished') tile('Share, last 48 h', Math.round(shareOfLast(run, 48) * 100) + '%', 'before ' + D.generated);
+  tile('GPU-hours used', int(s.gpu_hours), 'training time times the GPUs of each stretch');
+  tile('Stretches', String(s.pieces), s.jobs + ' jobs');
+
+  var items = RUN_ORDER.map(function (id) { return { id: id, label: runs[id].label, color: COLOR[id] }; });
+  legend($('#speed-legend'), items, [], function () { drawSets(); drawTime(); drawTraining(); });
+  lineChart($('#speed-chart'), { title: 'Tokens per second per GPU', log: false, height: 240, xMin: 0, zero: true,
+    series: items.filter(function (it) { return !state.hidden[it.id]; }).map(function (it) { var d = runs[it.id].train; return { id: it.id, label: it.label, color: it.color, x: d.step, y: d.tps }; }),
+    xTip: function (v) { return 'Step ' + int(v); }, tipDigits: 0, xTitle: 'training step' });
+}
+
+/* ---------- evaluations view ---------- */
+var mlNames = [], enNames = [], codeNames = [];
+D.evals.forEach(function (m) { m.points.forEach(function (p) {
+  Object.keys(p.multilingual || {}).forEach(function (k) { if (mlNames.indexOf(k) < 0) mlNames.push(k); });
+  Object.keys(p.english || {}).forEach(function (k) { if (enNames.indexOf(k) < 0) enNames.push(k); });
+  Object.keys(p.code || {}).forEach(function (k) { if (codeNames.indexOf(k) < 0) codeNames.push(k); });
+}); });
+var MATH = 'GSM8K (5-shot)';
+var enMacro = enNames.filter(function (n) { return n !== MATH; });
+// the score of guessing, from the number of answer options of each benchmark
+var CHANCE = { 'INCLUDE': 25, 'Global-MMLU': 25, 'XCOPA': 50, 'XNLI': 100 / 3, 'XWinograd': 50, 'PAWS-X': 50, 'ARC, multilingual': 25, 'HellaSwag, multilingual': 25,
+  'ARC easy': 25, 'ARC challenge': 25, 'HellaSwag': 25, 'WinoGrande': 50, 'PIQA': 50, 'OpenBookQA': 25, 'CommonsenseQA': 20, 'MMLU': 25, 'LAMBADA (OpenAI)': 0, 'LAMBADA': 0, 'GSM8K (5-shot)': 0,
+  'HumanEval': 0, 'MBPP': 0, 'fig2': 25 };
+function adjust(v, name) {
+  if (v === null || v === undefined) return null;
+  if (state.score !== 'adjusted') return v;
+  var c = CHANCE[name] || 0;
+  return (v - c) / (100 - c) * 100;
+}
+// key: 'ml' | 'en' | 'math' | 'code' | 'fig2' | 'ml:<benchmark>' | 'en:<benchmark>' | 'cd:<benchmark>'; raw = ignore the score choice
+function score(p, key, raw) {
+  if (!p) return null;
+  var keep = state.score; if (raw) state.score = 'raw';
+  var out = null, names, group, bag, sum = 0, i, v;
+  if (key === 'fig2') out = adjust(p.fig2, 'fig2');
+  else if (key === 'math') out = adjust((p.english || {})[MATH], MATH);
+  else if (key === 'ml' && state.score === 'raw') out = p.avg8;
+  else if (key === 'ml' || key === 'en' || key === 'code') {
+    names = key === 'ml' ? mlNames : key === 'en' ? enMacro : codeNames;
+    bag = (key === 'ml' ? p.multilingual : key === 'en' ? p.english : p.code) || {};
+    for (i = 0; i < names.length; i++) { v = adjust(bag[names[i]], names[i]); if (v === null) { sum = null; break; } sum += v; }
+    out = sum === null || !names.length ? null : sum / names.length;
+  } else {
+    group = key.slice(0, 3);
+    bag = (group === 'ml:' ? p.multilingual : group === 'cd:' ? p.code : p.english) || {};
+    out = adjust(bag[key.slice(3)], key.slice(3));
+  }
+  state.score = keep;
+  return out === undefined ? null : out;
+}
+function last(model) { var pts = evals[model] ? evals[model].points : []; return pts.length ? pts[pts.length - 1] : null; }
+var TABLE3 = { 'en:HellaSwag': 'HellaSwag', 'en:WinoGrande': 'WinoGrande', 'ml:XNLI': 'XNLI', 'ml:XCOPA': 'XCOPA', 'en:PIQA': 'PIQA' };
+function fig2Final(prefix) {
+  var list = (D.reference && D.reference.fig2 && D.reference.fig2.finals) || [];
+  for (var i = 0; i < list.length; i++) if (list[i].label.indexOf(prefix) === 0) return list[i].value;
+  return null;
+}
+function table3Val(rowLabel, colName) {
+  var t = D.reference && D.reference.table3;
+  if (!t) return null;
+  var ci = t.columns.indexOf(colName);
+  if (ci < 0) return null;
+  var row = t.rows.filter(function (r) { return r.label === rowLabel; })[0];
+  return row ? row.values[ci] : null;
+}
+function paperLine(fig2Prefix, table3Label, display, shortName, key, raw) {
+  var v = key === 'fig2' && fig2Prefix ? fig2Final(fig2Prefix) : (TABLE3[key] && table3Label ? table3Val(table3Label, TABLE3[key]) : null);
+  if (v === null || v === undefined) return null;
+  var keep = state.score; if (raw) state.score = 'raw';
+  var y = adjust(v, key === 'fig2' ? 'fig2' : key.slice(3));
+  state.score = keep;
+  return { y: y, label: display, short: shortName };
+}
+// the v1.1 1.5B: our own evaluation of its last step when there is one, else what its paper published
+function small11(key, raw) {
+  var own = last('v11_1p5b');
+  if (own && score(own, key, raw) !== null) return { y: score(own, key, raw), label: 'v1.1 1.5B final (our evaluation)', short: 'v1.1 1.5B' };
+  return paperLine('v1.1 1.5B', 'v1.1 1.5B', 'v1.1 1.5B final (paper)', 'v1.1 1.5B', key, raw);
+}
+var EV_MODELS = [['1p5b', '1.5B student'], ['4b', '4B student'], ['v11_4b', 'v1.1 4B (our evaluation)']];
+function evX(model, step, tokens) {
+  if (state.along === 'tokens') return tokens;
+  if (state.along === 'progress') return step / model.total_steps * 100;
+  return step;
+}
+function evPreDecayX() {
+  var r = runs['4b'] || D.runs[0], s = r.summary;
+  if (state.along === 'tokens') return s.pre_decay * TPS / 1e9;
+  if (state.along === 'progress') return s.pre_decay / s.total * 100;
+  return s.pre_decay;
+}
+function evAxis() {
+  if (state.along === 'tokens') return { fmt: function (v) { return compact(v) + 'B'; }, tip: function (v) { return fix(v, 0) + 'B training tokens'; }, title: 'training tokens seen by the model' };
+  if (state.along === 'progress') return { fmt: function (v) { return Math.round(v) + '%'; }, tip: function (v) { return fix(v, 1) + '% of the model\u2019s own run'; }, title: 'share of each model\u2019s own training run' };
+  return { fmt: compact, tip: function (v) { return 'Step ' + int(v); }, title: 'training step (4.19M tokens each, also for v1.1)' };
+}
+function evChart(host, key, title, small) {
+  var series = [];
+  EV_MODELS.forEach(function (pair) {
+    var model = evals[pair[0]];
+    if (!model || !model.points.length || state.hidden['e_' + pair[0]]) return;
+    series.push({ id: 'e_' + pair[0], label: pair[1], color: COLOR[pair[0]], markers: true,
+      x: model.points.map(function (p) { return evX(model, p.step, p.tokens_b); }), y: model.points.map(function (p) { return score(p, key); }) });
+  });
+  if (key === 'fig2' && !state.hidden.e_v11_paper) {
+    var f = D.reference.fig2.v11_4b, model = evals.v11_4b;
+    series.push({ id: 'e_v11_paper', label: 'v1.1 4B (paper, Figure 2)', color: COLOR.v11_4b, thin: true, dotted: true,
+      x: f.tokens_b.map(function (t) { return evX(model, t * 1e9 / TPS, t); }), y: f.value.map(function (v) { return adjust(v, 'fig2'); }) });
+  }
+  var hl = [], teacher = score(last('teacher'), key), ref = small11(key);
+  var qwen4 = paperLine('Qwen3-4B', null, 'Qwen3-4B (paper)', 'Qwen3-4B', key);
+  var qwen17 = paperLine('Qwen3-1.7B', 'Qwen3-1.7B-Base', 'Qwen3-1.7B (paper)', 'Qwen3-1.7B', key);
+  if (teacher !== null && !state.hidden.ref_teacher) hl.push({ y: teacher, label: '1.5 teacher 8B', short: 'teacher' });
+  if (qwen4 && !state.hidden.ref_qwen4b) hl.push(qwen4);
+  if (ref && !state.hidden.ref_v11_1p5b) hl.push(ref);
+  if (qwen17 && !state.hidden.ref_qwen1p7b) hl.push(qwen17);
+  var axis = evAxis();
+  lineChart(host, { title: title, series: series, hlines: hl, log: false, compact: small, height: small ? 190 : 270, xMin: 0,
+    vlines: [{ x: evPreDecayX(), label: small ? '' : '1.5 decay starts' }],
+    xFmt: axis.fmt, xTip: axis.tip, tipDigits: 2, xTitle: small ? null : axis.title, empty: 'No evaluated checkpoint has this score yet.' });
+}
+var BASE_MACROS = [['ml', 'Multilingual', 'mean of the eight benchmarks'], ['en', 'English', 'mean of ten benchmarks'],
+  ['math', 'Math', 'GSM8K, 5-shot, exact match'], ['fig2', 'The v1.1 paper\u2019s Figure 2 measure', 'length-normalized accuracy on ARC and HellaSwag in 61 languages']];
+function activeMacros() {
+  return codeNames.length ? BASE_MACROS.concat([['code', 'Code', 'mean of ' + codeNames.join(' and ') + ', pass@1']]) : BASE_MACROS;
+}
+
+function drawEvals() {
+  segmented($('#ev-score'), [{ key: 'raw', label: 'Raw' }, { key: 'adjusted', label: 'Chance-adjusted' }], function () { return state.score; }, function (k) {
+    state.score = k; try { localStorage.setItem('monitor-score', k); } catch (e) {} drawEvals();
+  });
+  segmented($('#ev-along'), [{ key: 'tokens', label: 'Tokens' }, { key: 'step', label: 'Steps' }, { key: 'progress', label: 'Progress' }], function () { return state.along; }, function (k) {
+    state.along = k; try { localStorage.setItem('monitor-along', k); } catch (e) {} drawEvals();
+  });
+  var baseItems = EV_MODELS.filter(function (pair) { return evals[pair[0]] && evals[pair[0]].points.length; })
+    .map(function (pair) { return { id: 'e_' + pair[0], label: pair[1], color: COLOR[pair[0]], markers: true }; });
+  var macroItems = baseItems.concat([{ id: 'e_v11_paper', label: 'v1.1 4B (paper, Figure 2 only)', color: COLOR.v11_4b, thin: true }]);
+  var macroRefs = [
+    { id: 'ref_teacher', label: '1.5 teacher 8B' },
+    { id: 'ref_qwen4b', label: 'Qwen3-4B (paper, Fig. 2)' },
+    { id: 'ref_v11_1p5b', label: 'v1.1 1.5B final' },
+    { id: 'ref_qwen1p7b', label: 'Qwen3-1.7B (paper)' },
+    '1.5 decay starts'
+  ];
+  var taskRefs = [
+    { id: 'ref_teacher', label: '1.5 teacher 8B' },
+    { id: 'ref_v11_1p5b', label: 'v1.1 1.5B final' },
+    { id: 'ref_qwen1p7b', label: 'Qwen3-1.7B (paper)' },
+    '1.5 decay starts'
+  ];
+  legend($('#ev-legend'), macroItems, macroRefs, drawEvals);
+  legend($('#ev-legend-2'), baseItems, taskRefs, drawEvals);
+  $('#ev-macro-sub').textContent = (state.score === 'adjusted'
+    ? 'Chance-adjusted: 0 is the score of guessing, 100 is every answer right, so benchmarks with two and with four answer options weigh alike. '
+    : 'Accuracy in percent. ') + 'Dashed horizontal lines are single reference models (click any legend pill to hide it and zoom the vertical scale).';
+
+  var macros = activeMacros();
+  var macroHost = $('#ev-macro-charts');
+  if (macroHost.children.length !== macros.length) {
+    clear(macroHost);
+    macros.forEach(function (mc) {
+      macroHost.appendChild(el('div', {}, el('h3', { text: mc[1] }), el('span', { class: 'sub', text: mc[2] }), el('div', { class: 'chart', id: 'evm-' + mc[0] })));
+    });
+  }
+  macros.forEach(function (mc) { evChart($('#evm-' + mc[0]), mc[0], mc[1], false); });
+
+  var names = mlNames.map(function (n) { return ['ml:' + n, n]; })
+    .concat(enNames.map(function (n) { return ['en:' + n, n + (n === MATH ? '' : ', English')]; }))
+    .concat(codeNames.map(function (n) { return ['cd:' + n, n + ', code']; }));
+  var taskHost = $('#ev-task-charts');
+  if (taskHost.children.length !== names.length) {
+    clear(taskHost);
+    names.forEach(function (n, i) {
+      taskHost.appendChild(el('div', {}, el('h3', { text: n[1] }), el('div', { class: 'chart', id: 'evt-' + i })));
+    });
+  }
+  names.forEach(function (n, i) { evChart($('#evt-' + i), n[0], n[1], true); });
+
+  // summary of the groups, following the score choice
+  var small = last('1p5b'), ours = last('4b'), v11 = last('v11_4b'), teach = last('teacher');
+  var cell = function (p, key) { var v = score(p, key); return v === null ? null : fix(v, 2); };
+  var summary = macros.map(function (mc) {
+    var ref = small11(mc[0]);
+    return [mc[1], small ? cell(small, mc[0]) : 'not run', cell(ours, mc[0]), cell(v11, mc[0]), ref ? fix(ref.y, 2) : null, cell(teach, mc[0])];
+  });
+  tableOf($('#ev-summary'), ['Group', '1.5B student' + (small ? ', step ' + int(small.step) : ''), '4B student, step ' + (ours ? int(ours.step) : '–'),
+    'v1.1 4B, step ' + (v11 ? int(v11.step) : '–'), 'v1.1 1.5B, final', '1.5 teacher 8B'], summary);
+  $('#ev-summary-note').textContent = 'Latest evaluated checkpoint of each model, ' + (state.score === 'adjusted' ? 'chance-adjusted.' : 'raw accuracy in percent.') +
+    ' At its last step the v1.1 4B had seen 1,678B tokens, our 4B student 1,018B.';
+
+  drawEvalTables(); drawCoverage();
+}
+
+function deltaCell(a, b) {
+  if (a === null || b === null || a === undefined || b === undefined) return null;
+  var d = a - b, flat = Math.abs(d) < 0.005;
+  return el('span', { class: 'delta ' + (flat ? '' : d > 0 ? 'up' : 'down') }, (flat ? '= ' : d > 0 ? '▲ +' : '▼ −') + Math.abs(d).toFixed(2));
+}
+
+function drawEvalTables() {
+  var ours = last('4b'), v11 = last('v11_4b'), small = last('1p5b'), teach = last('teacher');
+  var header = ['Benchmark', '4B student, step ' + (ours ? int(ours.step) : '–'), 'v1.1 4B, step ' + (v11 ? int(v11.step) : '–'), '4B minus v1.1',
+    '1.5B student' + (small ? ', step ' + int(small.step) : ''), 'v1.1 1.5B, final', '1.5B minus v1.1', '1.5 teacher 8B'];
+  var rows = [];
+  function row(label, k, cls) {
+    var a = score(ours, k, true), b = score(v11, k, true), sVal = score(small, k, true), ref = small11(k, true), t = score(teach, k, true);
+    rows.push({ cls: cls, cells: [label, a === null ? null : fix(a, 2), b === null ? null : fix(b, 2), deltaCell(a, b),
+      small ? (sVal === null ? null : fix(sVal, 2)) : 'not run', ref ? fix(ref.y, 2) : null, deltaCell(sVal, ref ? ref.y : null), t === null ? null : fix(t, 2)] });
+  }
+  rows.push({ group: true, cls: 'group', cells: ['Multilingual'] });
+  mlNames.forEach(function (n) { row(n, 'ml:' + n); });
+  row('Average of the eight', 'ml', 'total');
+  row('Figure 2 measure', 'fig2', 'total');
+  rows.push({ group: true, cls: 'group', cells: ['English'] });
+  enNames.forEach(function (n) { row(n, 'en:' + n); });
+  row('Average of the ten (without GSM8K)', 'en', 'total');
+  if (codeNames.length) {
+    rows.push({ group: true, cls: 'group', cells: ['Code (pass@1)'] });
+    codeNames.forEach(function (n) { row(n, 'cd:' + n); });
+    row('Average of the ' + (codeNames.length === 2 ? 'two' : codeNames.length), 'code', 'total');
+  }
+  tableOf($('#compare-table'), header, rows);
+  $('#compare-note').textContent = 'The v1.1 1.5B column holds our own evaluation when there is one, otherwise the numbers its paper published (five benchmarks and the Figure 2 measure).';
+
+  var colOpts = [{ key: 'ml', label: 'Multilingual' }, { key: 'en', label: 'English' }];
+  if (codeNames.length) colOpts.push({ key: 'code', label: 'Code' });
+  colOpts.push({ key: 'all', label: 'All' }, { key: 'none', label: 'Summary only' });
+  segmented($('#ev-cols'), colOpts, function () { return state.cols; }, function (k) { state.cols = k; drawEvalTables(); });
+
+  var extraCols = [];
+  if (state.cols === 'ml' || state.cols === 'all') mlNames.forEach(function (n) { extraCols.push([n, 'ml:' + n]); });
+  if (state.cols === 'en' || state.cols === 'all') enNames.forEach(function (n) { extraCols.push([n, 'en:' + n]); });
+  if (state.cols === 'code' || state.cols === 'all') codeNames.forEach(function (n) { extraCols.push([n, 'cd:' + n]); });
+
+  var head2 = ['Model', 'Step', 'Tokens', 'Evaluated', 'Multilingual', 'English', 'GSM8K'];
+  if (codeNames.length) head2.push('Code');
+  head2.push('Figure 2 measure');
+  extraCols.forEach(function (c) { head2.push(c[0]); });
+
+  var rows2 = [];
+  ['1p5b', '4b', 'v11_1p5b', 'v11_4b', 'teacher'].forEach(function (id) {
+    if (!evals[id]) return;
+    evals[id].points.forEach(function (p) {
+      var base = [evals[id].label, int(p.step), p.tokens_b === null ? null : fix(p.tokens_b, 0) + 'B', p.date,
+        fix(score(p, 'ml', true), 2), fix(score(p, 'en', true), 2), fix(score(p, 'math', true), 2)];
+      if (codeNames.length) base.push(fix(score(p, 'code', true), 2));
+      base.push(fix(p.fig2, 2));
+      extraCols.forEach(function (c) { base.push(fix(score(p, c[1], true), 2)); });
+      rows2.push(base);
+    });
+  });
+  tableOf($('#all-evals-table'), head2, rows2);
+
+  // published baselines from reference.json (Figure 2 finals + Table 3 base models)
+  var t3 = (D.reference && D.reference.table3) || { columns: [], rows: [] };
+  var pHead = ['Model', 'Source', 'Figure 2 measure'].concat(t3.columns);
+  var t3Key = { 'HellaSwag': 'en:HellaSwag', 'WinoGrande': 'en:WinoGrande', 'XNLI': 'ml:XNLI', 'XCOPA': 'ml:XCOPA', 'PIQA': 'en:PIQA' };
+  function oursBaselineRow(label, pt, cls) {
+    if (!pt) return { cls: cls, cells: [label, 'our harness', 'not run'].concat(t3.columns.map(function () { return null; })) };
+    return { cls: cls, cells: [label, 'our harness', fix(pt.fig2, 2)].concat(t3.columns.map(function (col) {
+      return t3Key[col] ? fix(score(pt, t3Key[col], true), 2) : null;
+    })) };
+  }
+  function paperBaselineRow(display, figPrefix, t3Label) {
+    var f2 = figPrefix ? fig2Final(figPrefix) : null;
+    return [display, 'v1.1 paper', f2 === null ? null : fix(f2, 2)].concat(t3.columns.map(function (col) {
+      var v = t3Label ? table3Val(t3Label, col) : null;
+      return v === null ? null : fix(v, 2);
+    }));
+  }
+  var pRows = [
+    oursBaselineRow('1.5 teacher 8B (step 478,000)', teach),
+    paperBaselineRow('Apertus 8B v1.0', 'Apertus 8B v1.0', null),
+    oursBaselineRow('4B student' + (ours ? ' (step ' + int(ours.step) + ', 1,018B tok)' : ''), ours, 'total'),
+    oursBaselineRow('v1.1 4B (step 400,000, 1,678B tok)', v11),
+    paperBaselineRow('v1.1 4B (paper)', null, 'v1.1 4B'),
+    paperBaselineRow('Qwen3-4B', 'Qwen3-4B', null),
+    paperBaselineRow('SmolLM3-3B', 'SmolLM3-3B', null),
+    oursBaselineRow('1.5B student' + (small ? ' (step ' + int(small.step) + ')' : ''), small, 'total'),
+    paperBaselineRow('v1.1 1.5B', 'v1.1 1.5B', 'v1.1 1.5B'),
+    paperBaselineRow('Qwen3-1.7B-Base', 'Qwen3-1.7B', 'Qwen3-1.7B-Base'),
+    paperBaselineRow('EuroLLM-1.7B', 'EuroLLM-1.7B', null),
+    paperBaselineRow('v1.1 0.5B', 'v1.1 0.5B', 'v1.1 0.5B')
+  ];
+  // fill v1.1 4B (paper) Figure 2 final from the last point of D.reference.fig2.v11_4b
+  var v11PaperCurve = D.reference && D.reference.fig2 && D.reference.fig2.v11_4b;
+  if (v11PaperCurve && v11PaperCurve.value && v11PaperCurve.value.length) pRows[4][2] = fix(v11PaperCurve.value[v11PaperCurve.value.length - 1], 2);
+  tableOf($('#paper-baselines-table'), pHead, pRows);
+  $('#paper-baselines-note').textContent = 'Published numbers from Figure 2 and Table 3 of the Apertus-v1.1 paper (arXiv 2605.29128v2) alongside our harness scores. Table 3\u2019s combined ARC column is left blank for our runs because our suite reports ARC easy, ARC challenge and multilingual ARC separately.';
+
+  $('#ev-method').textContent = 'Every checkpoint is exported as a text-only model and scored by the team\u2019s evaluation suite (a fork of lm-evaluation-harness): zero-shot, except GSM8K with five examples, plus pass@1 on HumanEval and MBPP when code evaluations are run. A multilingual benchmark\u2019s number is the plain mean over its languages. ' +
+    'The v1.1 4B checkpoints went through the same jobs as ours; at step 100,000 our run gives 38.73 on the paper\u2019s Figure 2 measure where the figure shows 38.79. The teacher is the 8B pre-training checkpoint the students are distilled from, scored the same way. ' +
+    'Chance levels come from the number of answer options: 50 for XCOPA, XWinograd, PAWS-X, WinoGrande and PIQA, 33.3 for XNLI, 20 for CommonsenseQA, 0 for LAMBADA, GSM8K, HumanEval and MBPP, 25 for the rest.';
+}
+
+function drawCoverage() {
+  var host = clear($('#ev-coverage'));
+  clear($('#ev-chips')).hidden = true;
+  RUN_ORDER.forEach(function (id) {
+    var run = runs[id], done = {}, n = 0, shown = 0;
+    (evals[id] ? evals[id].points : []).forEach(function (p) { done[p.step] = true; n++; });
+    var chips = el('div', { class: 'chips' });
+    run.summary.kept.forEach(function (step) {
+      // checkpoints saved where a job happened to stop are left out unless they were evaluated
+      if (!done[step] && step % 20000 && step !== run.summary.pre_decay && step !== run.summary.total) return;
+      shown++;
+      chips.appendChild(el('span', { class: 'chip num' + (done[step] ? ' star' : '') }, int(step),
+        el('span', { class: 'm', text: done[step] ? '● evaluated' : 'not yet' })));
+    });
+    host.appendChild(el('p', {}, el('i', { class: 'key', style: 'display:inline-block;vertical-align:middle;margin-right:7px;border-top-color:' + COLOR[id] }),
+      run.label + ': ' + n + ' of ' + shown + ' checkpoints at round steps evaluated (every 20,000 steps, the pre-decay step and the end).'));
+    host.appendChild(chips);
+  });
+  var jobs = D.eval_jobs, line = $('#ev-jobs');
+  if (jobs === null || jobs === undefined) line.textContent = 'The job queue was not read for this snapshot.';
+  else if (!jobs.length) line.textContent = 'No export or evaluation job for these models is in the queue.';
+  else line.textContent = 'In the queue: ' + jobs.map(function (j) { return j.name + ' (' + j.state.toLowerCase() + ' on ' + j.partition + ')'; }).join(', ') + '.';
+}
+
+/* ---------- checkpoints, notices, footer ---------- */
+function drawCheckpoints() {
+  var run = runs[state.run], s = run.summary, done = {};
+  var model = evals[run.id];
+  if (model) model.points.forEach(function (p) { done[p.step] = true; });
+  var verified = {};
+  s.verified.forEach(function (v) { verified[v] = true; });
+  $('#checkpoints-sub').textContent = run.label + ': ' + s.kept.length + ' kept checkpoints, ' + s.verified.length + ' with a verified copy on the second storage system, ' + Object.keys(done).length + ' evaluated.';
+  var host = clear($('#chips'));
+  s.kept.forEach(function (step) {
+    var marks = [];
+    if (step === s.pre_decay) marks.push('pre-decay');
+    if (step === s.total) marks.push('final');
+    if (verified[step]) marks.push('✓ backup');
+    if (done[step]) marks.push('● evaluated');
+    host.appendChild(el('span', { class: 'chip num' + (step === s.pre_decay || step === s.total ? ' star' : '') }, int(step), marks.length ? el('span', { class: 'm', text: marks.join(' · ') }) : null));
+  });
+  if (!s.kept.length) host.appendChild(el('span', { class: 'empty', text: 'No kept checkpoint found.' }));
+}
+var KIND = { change: { text: 'Change', cls: '', icon: '●' }, incident: { text: 'Incident', cls: 'bad', icon: '▲' }, resolved: { text: 'Result', cls: 'good', icon: '✓' } };
+function drawNotices() {
+  var list = clear($('#notice-list'));
+  D.notices.forEach(function (n) {
+    var k = KIND[n.kind] || KIND.change;
+    list.appendChild(el('li', {}, el('span', { class: 'd', text: n.date }),
+      el('span', {}, el('span', { class: 'pill ' + k.cls }, el('span', { 'aria-hidden': 'true', text: k.icon }), k.text)),
+      el('p', {}, el('span', { class: 'who', text: (runs[n.run] ? runs[n.run].label : n.run) + '. ' }), n.text)));
+  });
+}
+function drawFoot() {
+  var foot = clear($('#foot'));
+  ['This page is a snapshot. A script on the cluster reads the job logs, the evaluation results and the checkpoint folders and writes the data file beside this page; nothing here is fetched live.',
+   'Training and validation numbers come from each run\u2019s job logs (a training line every 10 steps, a validation every 1,000 steps on held-out shards of every data set). Benchmarks come from the team\u2019s evaluation suite on text-only exports of kept checkpoints.',
+   'From the v1.1 paper (arXiv 2605.29128): ' + D.reference.fig2.source.split('. ').slice(1).join('. '),
+   'Estimates of calendar time assume the run keeps the share of time it has had so far. They are not a promise of the queue.'
+  ].forEach(function (t) { foot.appendChild(el('p', { text: t })); });
+}
+
+function effectiveTheme() {
+  if (state.theme) return state.theme;
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function drawStamp() {
+  var host = clear($('#stamp'));
+  var age = (Date.now() / 1000 - D.generated_ts) / 3600;
+  host.appendChild(el('span', { text: 'Data as of ' + D.generated }));
+  if (age > 3) host.appendChild(el('span', { class: 'pill warn' }, el('span', { 'aria-hidden': 'true', text: '◷' }), 'snapshot is ' + hours(age) + ' old'));
+  var dark = effectiveTheme() === 'dark';
+  var tb = el('button', { type: 'button', class: 'theme-btn', title: 'Switch between light and dark theme' },
+    el('span', { 'aria-hidden': 'true', text: dark ? '☀' : '☾' }), dark ? 'Light' : 'Dark');
+  tb.addEventListener('click', function () {
+    var next = effectiveTheme() === 'dark' ? 'light' : 'dark';
+    state.theme = next;
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('monitor-theme', next); } catch (e) {}
+    drawStamp();
+  });
+  host.appendChild(tb);
+}
+function drawSwitch() {
+  var host = clear($('#run-switch'));
+  D.runs.forEach(function (r) {
+    var b = el('button', { type: 'button', 'aria-pressed': state.run === r.id ? 'true' : 'false' }, r.label, pill(r.summary.state));
+    b.addEventListener('click', function () {
+      state.run = r.id;
+      try { localStorage.setItem('monitor-run', r.id); } catch (e) {}
+      drawAll();
+    });
+    host.appendChild(b);
+  });
+}
+
+function drawControls() {
+  var metric = $('#metric');
+  if (!metric.options.length) {
+    METRICS.forEach(function (m) { metric.appendChild(el('option', { value: m.key, text: m.label })); });
+    metric.addEventListener('change', function () { state.metric = metric.value; drawTraining(); });
+    $('#training-table').addEventListener('toggle', function () { if (this.open && this._build) this._build(); });
+  }
+  segmented($('#xaxis'), [{ key: 'step', label: 'Steps' }, { key: 'tokens', label: 'Tokens' }], function () { return state.xaxis; }, function (k) { state.xaxis = k; drawControls(); drawTraining(); });
+  segmented($('#scale'), [{ key: 'log', label: 'Log' }, { key: 'linear', label: 'Linear' }], function () { return state.scale; }, function (k) { state.scale = k; drawControls(); drawTraining(); });
+}
+
+/* ---------- the two views ---------- */
+var JUMP = {
+  training: [['status', 'Status'], ['training', 'Training'], ['sets', 'Validation sets'], ['time', 'Speed and time'], ['checkpoints', 'Checkpoints'], ['notices', 'Notices']],
+  evals: [['ev-top', 'Coverage'], ['ev-macro', 'By group'], ['ev-tasks', 'By benchmark'], ['ev-tables', 'Tables']]
+};
+function drawTabs() {
+  var n = 0;
+  D.evals.forEach(function (m) { if (m.id === '4b' || m.id === '1p5b') n += m.points.length; });
+  var host = clear($('#tab-switch'));
+  [['training', 'Training', null], ['evals', 'Evaluations', n + ' checkpoints']].forEach(function (t) {
+    var b = el('button', { type: 'button', 'aria-pressed': state.tab === t[0] ? 'true' : 'false' }, t[1], t[2] ? el('span', { class: 'pill', text: t[2] }) : null);
+    b.addEventListener('click', function () { showTab(t[0], true); });
+    host.appendChild(b);
+  });
+  $('#tab-training').hidden = state.tab !== 'training';
+  $('#evaluations').hidden = state.tab !== 'evals';
+  $('#run-switch').hidden = state.tab !== 'training';
+  var jump = clear($('#jump'));
+  JUMP[state.tab].forEach(function (j) { jump.appendChild(el('a', { href: '#' + j[0], text: j[1] })); });
+}
+function showTab(tab, setHash) {
+  state.tab = tab;
+  if (setHash) { try { window.location.hash = tab === 'evals' ? 'evaluations' : 'status'; } catch (e) {} }
+  drawTabs();
+  if (tab === 'evals') drawEvals(); else { drawTraining(); drawSets(); drawTime(); }
+}
+function route() {
+  var hash = '';
+  try { hash = String(window.location.hash || ''); } catch (e) {}
+  var tab = hash.indexOf('#ev') === 0 ? 'evals' : 'training';
+  if (tab !== state.tab) showTab(tab, false);
+}
+
+function drawAll() {
+  drawStamp(); drawTabs(); drawSwitch(); drawControls(); drawStatus(); drawTraining(); drawSets(); drawTime(); drawEvals(); drawCheckpoints(); drawNotices(); drawFoot();
+}
+try { if (String(window.location.hash || '').indexOf('#ev') === 0) state.tab = 'evals'; } catch (e) {}
+drawAll();
+if (window.addEventListener) window.addEventListener('hashchange', route);
+})();
+</script>
+</body>
+</html>
